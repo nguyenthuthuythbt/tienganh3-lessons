@@ -146,6 +146,10 @@ function writingIn(text) {
   const P = /\b(hello|hi)(?= +[A-Za-z])/gi; while ((m = P.exec(text))) out.push(mk(m.index, m.index + m[0].length, "pu", m[0] + ",", text));
   const S = /[^.!?\n]+[.!?]*["”’']*/g; while ((m = S.exec(text))) { const t = m[0].replace(/\s+$/, ""); if (t.trim() && !/[.!?]["”’']*$/.test(t)) { const last = t.match(/\S+$/)[0]; out.push(mk(m.index + t.length - last.length, m.index + t.length, "pu", last + ".", text)); } }
   return out; }
+/* Bố cục, từ nối – CHỈ dùng khi Unit khai `linking: true` (lớp 5 trở lên) */
+const LINKS = ["and", "but", "because", "so", "also", "too"];
+const linkUsed = text => LINKS.filter(w => new RegExp("\\b" + w + "\\b").test(flat(text)));
+const opens = text => /^\W*(this is|these are|there is|there are|this picture|i can see|in (this|the|my) (picture|classroom)|my |look at|i am|i'm|hello|hi\b)/.test(flat(text)) || !!(typeof SPEC !== "undefined" && SPEC.opening && new RegExp(SPEC.opening).test(flat(text)));   // opening: câu mở đầu riêng của Unit (tuỳ chọn)
 /* ----- phần hiển thị ----- */
 const escH = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 function paintText(text, errs) {   // bôi màu; chỗ nhiều lỗi chồng nhau thì gạch thêm
@@ -170,6 +174,7 @@ function markBlanks(vals) {
     let info = !!v && fits(v); const mine = [];
     if (v && !b.cap) { const fixed = v.split(" ").map(w => suggest(w) || w).join(" "); if (fixed !== v && fits(fixed)) { info = true; mine.push(mk(at, at + raw.length, "sp", fixed, text)); } }
     if (info && b.cap && raw.split(/\s+/).some(w => /^[a-zà-ỹ]/.test(w))) mine.push(mk(at, at + raw.length, "cap", raw.replace(/(^|\s)(\S)/g, (_, a, c) => a + c.toUpperCase()), text));
+    if (info && b.proper && new RegExp("(^|[^A-Za-z])(" + b.proper.toLowerCase() + ")(?![A-Za-z])").test(raw)) mine.push(mk(at, at + raw.length, "cap", raw.replace(new RegExp("\\b(" + b.proper.toLowerCase() + ")\\b", "g"), w => w[0].toUpperCase() + w.slice(1)), text));   // tên riêng viết thường (vd. english)
     if (info && /\d[a-z]/.test(raw)) mine.push(mk(at, at + raw.length, "cap", raw.toUpperCase(), text));
     if (!info) mine.push({ s: at, e: at + (raw || "……").length, kind: "info", was: raw || "(empty)", fix: b.label + ": " + b.tip });
     errs.push(...mine); rows.push({ info, ok: info && !mine.length });
@@ -183,7 +188,8 @@ function markBlanks(vals) {
   ];
   return { rows, text, errs, crit, score: r2(crit.reduce((a, c) => a + c.got, 0)) };
 }
-/* ---------- phần 2: 5 câu về tranh. Tiêu chí /10: Content 4 · Grammar 3 · Spelling 1,5 · Capital & punctuation 1,5 ---------- */
+/* ---------- phần 2: 5 câu về tranh. Tiêu chí /10: Content 4 · Grammar 3 · Spelling 1,5 · Capital & punctuation 1,5
+   Unit khai `linking: true` (đoạn văn): Content 3 (5 câu) · Organisation & linking 2 · Grammar 2 · Spelling 1,5 · Capital & punctuation 1,5; SPEC.pic.minWords = số từ tối thiểu ---------- */
 function markSentences(text) {
   const P = SPEC.pic, seen = new Set(), errs = writingIn(text).concat(grammarIn(text, GRAMMAR.concat(P.errors || []), "gr"), grammarIn(text, P.facts, "fact")), rows = [];
   const S = /[^.!?\n]+[.!?]*["”’']*/g; let m;
@@ -200,13 +206,19 @@ function markSentences(text) {
   errs.sort((a, b) => a.s - b.s);
   const got = rows.map(r => r.pts).sort((a, b) => b - a).slice(0, 5), content = r2(got.reduce((a, b) => a + b, 0)), good = rows.filter(r => r.pts > 0).length;
   const share = Math.min(5, good) / 5, count = (...k) => errs.filter(e => k.includes(e.kind)).length;
+  const L = !!SPEC.linking, CM = L ? 3 : 4, GM = L ? 2 : 3;
   const crit = [
-    { name: "📌 Content", got: content, max: 4, why: Math.min(5, good) + " / 5 sentences about the picture" + (count("fact") ? "; " + count("fact") + " wrong detail(s)." : ".") },
-    { name: "🧩 Grammar", got: less(3, share, count("gr")), max: 3, why: why(count("gr"), "grammar") },
+    { name: "📌 Content", got: L ? r2(content * .75) : content, max: CM, why: Math.min(5, good) + " / 5 sentences about the picture" + (count("fact") ? "; " + count("fact") + " wrong detail(s)." : ".") },
+    { name: "🧩 Grammar", got: less(GM, share, count("gr")), max: GM, why: why(count("gr"), "grammar") },
     { name: "🔤 Spelling", got: less(1.5, share, count("sp")), max: 1.5, why: why(count("sp"), "spelling") },
     { name: "🔠 Capitals & full stops", got: less(1.5, share, count("cap", "pu")), max: 1.5, why: why(count("cap", "pu"), "capital / punctuation") }
   ];
+  let orgRow = null;
+  if (L) { const used = linkUsed(text), n = (flat(text).match(/[a-z0-9']+/g) || []).length, min = P.minWords || 40, long = n >= min, first = opens(text);
+    const org = r2(good ? (long ? .5 : 0) + (first ? .5 : 0) + Math.min(2, used.length) * .5 : 0);
+    orgRow = { name: "🔗 Organisation & linking words", got: org, max: 2, why: n + " words" + (long ? " (0.5)" : " – write at least " + min + " (0.5)") + ". " + (first ? "Good first sentence (0.5). " : "Start with “This is … / There is … / My …” (0.5). ") + (used.length ? "Linking words: " + used.join(", ") + " (0.5 each, 2 different words)." : "Use “and”, “but” or “because” (0.5 each).") }; }
   if (good < 5) crit.forEach((c, i) => { if (i) c.why += " Only " + good + " / 5 sentences, so the most you can get is " + r2(c.max * share) + "."; });
+  if (orgRow) crit.splice(1, 0, orgRow);
   return { rows, good, text, errs, crit, score: r2(Math.round(crit.reduce((a, c) => a + c.got, 0) * 4) / 4) };
 }
 window.__ms = { markBlanks, markSentences, SPEC };
@@ -241,6 +253,11 @@ view.append(h("div", { class: "card" }, ...head("PART 2", B), picture(B.img, B.t
 /* nối điểm về web */
 window.__bridgeInit = () => { statusEl.textContent = "✅ Connected: your scores are sent to your teacher."; };
 if (window.__bridgeEmbedded && window.__bridgePostReady) window.__bridgePostReady();
+// Nút Home: trong web thì báo web mở trang chủ; mở file trên máy thì sang trang chọn bài của Unit.
+{ const emb = window.__bridgeEmbedded; if (emb || location.protocol === "file:") { const a = document.createElement("a"); a.textContent = "🏠 Home"; a.className = "homebtn"; a.style.cssText = "display:block;width:max-content;margin:18px auto;padding:12px 28px;border-radius:999px;background:#E85D04;color:#fff;font-weight:800;font-size:1.4em;text-decoration:none;cursor:pointer";
+  if (emb) a.onclick = () => window.parent.postMessage({ v: 1, type: "GAME_HOME" }, new URLSearchParams(location.search).get("po"));
+  else a.href = (location.pathname.includes("/CO-XEM/") ? "../" : "") + "home.html";
+  document.body.append(a); } }
 })();
 </script>
 <script>
